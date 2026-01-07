@@ -95,7 +95,8 @@ def generate_all_chord_templates() -> dict:
     return templates
 
 
-def match_chord(chroma: np.ndarray, templates: dict, top_n: int = 3) -> list:
+def match_chord(chroma: np.ndarray, templates: dict, top_n: int = 3,
+                bass_note: int = None, bass_weight: float = 2.0) -> list:
     """
     Match an observed chroma vector against chord templates.
     
@@ -103,6 +104,8 @@ def match_chord(chroma: np.ndarray, templates: dict, top_n: int = 3) -> list:
         chroma: 12-dimensional chroma vector (normalized)
         templates: dict of chord templates
         top_n: number of top matches to return
+        bass_note: detected bass pitch class (0-11), used to constrain root
+        bass_weight: how much to boost chords matching bass note
         
     Returns:
         list of (chord_name, similarity_score) tuples
@@ -120,12 +123,85 @@ def match_chord(chroma: np.ndarray, templates: dict, top_n: int = 3) -> list:
         
         # Cosine similarity
         similarity = np.dot(chroma_norm, template_norm)
+        
+        # Bass note bonus: if detected bass matches chord root, boost score
+        if bass_note is not None:
+            chord_root = get_chord_root_pc(name)
+            if chord_root == bass_note:
+                similarity *= bass_weight
+            elif chord_root is not None:
+                # Penalize non-matching roots slightly
+                similarity *= 0.7
+        
         scores.append((name, similarity))
     
     # Sort by similarity descending
     scores.sort(key=lambda x: x[1], reverse=True)
     
     return scores[:top_n]
+
+
+def match_chord_weighted(chroma: np.ndarray, templates: dict, 
+                         bass_note: int = None, 
+                         melody_notes: list = None,
+                         top_n: int = 3) -> list:
+    """
+    Advanced chord matching with penalty for unexpected notes.
+    
+    Penalizes extra notes (likely melody bleed) less than missing expected notes.
+    """
+    chroma_norm = chroma / (np.max(chroma) + 1e-8)
+    
+    scores = []
+    for name, template in templates.items():
+        if 'b' in name and name[1] == 'b':
+            continue
+        
+        # Calculate match score
+        # How much of the template is present in observed
+        expected_present = np.sum(template * chroma_norm)
+        expected_total = np.sum(template)
+        coverage = expected_present / (expected_total + 1e-8)
+        
+        # How much extra stuff is in observed but not template
+        unexpected = chroma_norm * (1 - template)
+        
+        # Filter out known melody notes from "unexpected"
+        if melody_notes:
+            for note_pc in melody_notes:
+                unexpected[note_pc] = 0
+        
+        extra_penalty = np.sum(unexpected) * 0.3
+        
+        score = coverage - extra_penalty
+        
+        # Bass bonus
+        if bass_note is not None:
+            chord_root = get_chord_root_pc(name)
+            if chord_root == bass_note:
+                score += 0.3
+        
+        scores.append((name, max(0, score)))
+    
+    scores.sort(key=lambda x: x[1], reverse=True)
+    return scores[:top_n]
+
+
+def get_chord_root_pc(chord_name: str) -> int:
+    """Extract root pitch class from chord name."""
+    if not chord_name or chord_name in ["?", "N/C"]:
+        return None
+    
+    if len(chord_name) > 1 and chord_name[1] in '#b':
+        root = chord_name[:2]
+    else:
+        root = chord_name[0]
+    
+    if root in NOTE_NAMES:
+        return NOTE_NAMES.index(root)
+    elif root in NOTE_NAMES_FLAT:
+        return NOTE_NAMES_FLAT.index(root)
+    return None
 
 
 def get_chord_notes(chord_name: str) -> list:
