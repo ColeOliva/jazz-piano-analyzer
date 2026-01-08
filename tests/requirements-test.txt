@@ -1,0 +1,4 @@
+# Additional test dependencies
+pytest>=7.0.0
+pytest-cov>=4.0.0
+soundfile>=0.12.0
